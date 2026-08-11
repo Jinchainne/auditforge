@@ -3,7 +3,7 @@ import { testnetBradbury } from 'genlayer-js/chains';
 // Contract address — update after deployment
 export const CONTRACT_ADDRESS: `0x${string}` =
   (import.meta.env.VITE_CONTRACT_ADDRESS as `0x${string}`) ||
-  '0xDc00dd6bb56889C283d7E39647d9b6090f8947f1';
+  '0x63EFF9274929d4664eEAE4e3C2d622F34d4eaD3c';
 
 // Bradbury Testnet
 export const CHAIN = testnetBradbury;
