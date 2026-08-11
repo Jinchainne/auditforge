@@ -8,7 +8,7 @@
 [![Deploy](https://img.shields.io/badge/Vercel-production-000000?logo=vercel)](https://auditforge.vercel.app)
 [![License](https://img.shields.io/badge/License-MIT-2ea043)](LICENSE)
 
-[Live App](https://auditforge.vercel.app) · [Explorer](https://explorer-bradbury.genlayer.com/)
+[Live App](https://auditforge-chi.vercel.app) · [Explorer](https://explorer-bradbury.genlayer.com/address/0xb3A1ab82A7549A87F8305F31E262589696c3CeF7)
 
 </div>
 
@@ -46,7 +46,7 @@ Submit proposal → AI evaluates code → Scored verdict → Public registry
 |---|---|
 | Network | Bradbury Testnet |
 | Chain ID | 4221 (0x107D) |
-| Contract | `0x...` (deploy to get address) |
+| Contract | `0xb3A1ab82A7549A87F8305F31E262589696c3CeF7` |
 
 ### Functions
 
