@@ -16,18 +16,17 @@ function withTimeout<T>(promise: Promise<T>, ms = 15000): Promise<T> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Helper: retry with backoff
-async function retryCall<T>(fn: () => Promise<T>, maxRetries = 3, delayMs = 3000): Promise<T> {
+async function retryCall<T>(fn: () => Promise<T>, maxRetries = 4, delayMs = 2000): Promise<T> {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       return await fn();
     } catch (e: any) {
       const msg = e?.message || String(e);
-      if (
-        (msg.includes('rate limit') || msg.includes('timeout') || msg.includes('Failed to fetch')) &&
-        attempt < maxRetries
-      ) {
-        await sleep(delayMs);
-        delayMs = Math.min(delayMs * 1.5, 15000);
+      const isRateLimit = msg.includes('rate limit') || msg.includes('timeout') || msg.includes('Failed to fetch') || msg.includes('at capacity');
+      if (isRateLimit && attempt < maxRetries) {
+        const wait = Math.min(delayMs * Math.pow(1.5, attempt - 1), 20000);
+        console.warn(`Retry ${attempt}/${maxRetries} after ${wait}ms: ${msg.slice(0, 80)}`);
+        await sleep(wait);
       } else {
         throw e;
       }
@@ -74,24 +73,28 @@ export async function submitProposal(
   code_url: string,
   use_case: string
 ): Promise<string> {
-  const client = createWriteClient(account);
-  const hash = await client.writeContract({
-    address: ADDRESS,
-    functionName: 'submit_proposal',
-    args: [title, description, code_url, use_case],
-    value: 0n,
+  const hash = await retryCall(async () => {
+    const client = createWriteClient(account);
+    return await client.writeContract({
+      address: ADDRESS,
+      functionName: 'submit_proposal',
+      args: [title, description, code_url, use_case],
+      value: 0n,
+    });
   });
   return String(hash);
 }
 
 /** Trigger evaluation of a proposal */
 export async function evaluateProposal(account: `0x${string}`, proposalId: number): Promise<string> {
-  const client = createWriteClient(account);
-  const hash = await client.writeContract({
-    address: ADDRESS,
-    functionName: 'evaluate',
-    args: [proposalId],
-    value: 0n,
+  const hash = await retryCall(async () => {
+    const client = createWriteClient(account);
+    return await client.writeContract({
+      address: ADDRESS,
+      functionName: 'evaluate',
+      args: [proposalId],
+      value: 0n,
+    });
   });
   return String(hash);
 }
@@ -102,24 +105,28 @@ export async function raiseDispute(
   proposalId: number,
   reason: string
 ): Promise<string> {
-  const client = createWriteClient(account);
-  const hash = await client.writeContract({
-    address: ADDRESS,
-    functionName: 'raise_dispute',
-    args: [proposalId, reason],
-    value: 0n,
+  const hash = await retryCall(async () => {
+    const client = createWriteClient(account);
+    return await client.writeContract({
+      address: ADDRESS,
+      functionName: 'raise_dispute',
+      args: [proposalId, reason],
+      value: 0n,
+    });
   });
   return String(hash);
 }
 
 /** Settle a proposal (finalize after dispute window) */
 export async function settleProposal(account: `0x${string}`, proposalId: number): Promise<string> {
-  const client = createWriteClient(account);
-  const hash = await client.writeContract({
-    address: ADDRESS,
-    functionName: 'settle',
-    args: [proposalId],
-    value: 0n,
+  const hash = await retryCall(async () => {
+    const client = createWriteClient(account);
+    return await client.writeContract({
+      address: ADDRESS,
+      functionName: 'settle',
+      args: [proposalId],
+      value: 0n,
+    });
   });
   return String(hash);
 }
