@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Send, FileCode, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
+import { Send, FileCode, Loader2, CheckCircle, AlertCircle, Zap, ChevronDown } from 'lucide-react';
 import { submitProposal } from '../lib/auditforge';
 import { EXPLORER_TX_URL } from '../lib/config';
+import { useToast } from '../lib/toast';
+import { SAMPLE_PROPOSALS } from '../lib/sampleData';
 import type { WalletState } from '../lib/useWallet';
 
 interface Props {
@@ -10,6 +12,7 @@ interface Props {
 }
 
 export function Submit({ wallet, onSubmitted }: Props) {
+  const { toast } = useToast();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [codeUrl, setCodeUrl] = useState('');
@@ -20,118 +23,101 @@ export function Submit({ wallet, onSubmitted }: Props) {
 
   const canSubmit = title.trim() && description.trim() && codeUrl.trim() && wallet.connected;
 
+  const fillSample = (idx: number) => {
+    const s = SAMPLE_PROPOSALS[idx];
+    if (!s) return;
+    setTitle(s.title);
+    setDescription(s.description);
+    setCodeUrl(s.code_url);
+    setUseCase(s.use_case);
+    toast('info', `Loaded: ${s.title}`);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit || !wallet.account) return;
-
     setSubmitting(true);
     setError('');
     setTxHash('');
-
     try {
-      const hash = await submitProposal(
-        wallet.account,
-        title.trim(),
-        description.trim(),
-        codeUrl.trim(),
-        useCase.trim()
-      );
+      const hash = await submitProposal(wallet.account, title.trim(), description.trim(), codeUrl.trim(), useCase.trim());
       setTxHash(hash);
-      setTitle('');
-      setDescription('');
-      setCodeUrl('');
-      setUseCase('');
+      toast('success', 'Proposal submitted! Awaiting evaluation...');
+      setTitle(''); setDescription(''); setCodeUrl(''); setUseCase('');
     } catch (e: any) {
       setError(e?.message || 'Transaction failed');
+      toast('error', e?.message || 'Transaction failed');
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <div className="fade-in">
-      <div className="card">
-        <div className="card-header">
-          <div className="icon-box"><FileCode size={18} /></div>
-          <h2>Submit Contract for Evaluation</h2>
-        </div>
+  return React.createElement('div', { className: 'fade-in' },
+    /* Quick Fill */
+    React.createElement('div', { className: 'quick-fill' },
+      React.createElement(Zap, { size: 14, style: { color: 'var(--amber)' } }),
+      React.createElement('select', {
+        onChange: (e: React.ChangeEvent<HTMLSelectElement>) => { if (e.target.value) fillSample(Number(e.target.value)); e.target.value = ''; },
+        defaultValue: '',
+      },
+        React.createElement('option', { value: '', disabled: true }, 'Quick Fill — Load sample proposal...'),
+        ...SAMPLE_PROPOSALS.map((s, i) =>
+          React.createElement('option', { key: i, value: i }, s.title)
+        )
+      ),
+    ),
 
-        <p style={{ color: 'var(--text-secondary)', marginBottom: 24, fontSize: 14, lineHeight: 1.6 }}>
-          Submit your GenLayer intelligent contract for AI-powered evaluation.
-          The contract will be analyzed across 5 dimensions: consensus pattern quality,
-          non-determinism usage, state design, security posture, and innovation.
-        </p>
+    React.createElement('div', { className: 'card' },
+      React.createElement('div', { className: 'card-header' },
+        React.createElement('div', { className: 'icon-box' }, React.createElement(FileCode, { size: 16 })),
+        React.createElement('h2', null, 'Submit Contract for Evaluation'),
+      ),
 
-        {!wallet.connected && (
-          <div className="chain-warning" style={{ marginBottom: 20 }}>
-            <AlertCircle size={16} /> Connect your wallet to submit proposals.
-          </div>
-        )}
+      React.createElement('p', { style: { color: 'var(--text-secondary)', marginBottom: 20, fontSize: 13, lineHeight: 1.6 } },
+        'Submit your GenLayer intelligent contract for AI-powered evaluation. Scored across 5 dimensions: consensus pattern, non-determinism, state design, security, and innovation.'
+      ),
 
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label">Contract Title</label>
-            <input className="form-input" type="text" value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Decentralized Escrow Contract" maxLength={120} />
-            <div className="form-hint">A descriptive name for your intelligent contract</div>
-          </div>
+      !wallet.connected && React.createElement('div', { className: 'chain-warning', style: { marginBottom: 16 } },
+        React.createElement(AlertCircle, { size: 14 }), 'Connect your wallet to submit proposals.'
+      ),
 
-          <div className="form-group">
-            <label className="form-label">Description</label>
-            <textarea className="form-textarea" value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe what your contract does, its main features, and design decisions..."
-              rows={4} />
-          </div>
+      React.createElement('form', { onSubmit: handleSubmit },
+        React.createElement('div', { className: 'form-group' },
+          React.createElement('label', { className: 'form-label' }, 'Contract Title'),
+          React.createElement('input', { className: 'form-input', type: 'text', value: title, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setTitle(e.target.value), placeholder: 'e.g., Decentralized Escrow Contract', maxLength: 120 }),
+          React.createElement('div', { className: 'form-hint' }, 'A descriptive name for your intelligent contract'),
+        ),
+        React.createElement('div', { className: 'form-group' },
+          React.createElement('label', { className: 'form-label' }, 'Description'),
+          React.createElement('textarea', { className: 'form-textarea', value: description, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value), placeholder: 'Describe what your contract does, its main features, and design decisions...', rows: 4 }),
+        ),
+        React.createElement('div', { className: 'form-group' },
+          React.createElement('label', { className: 'form-label' }, 'Code URL'),
+          React.createElement('input', { className: 'form-input', type: 'url', value: codeUrl, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setCodeUrl(e.target.value), placeholder: 'https://github.com/user/repo/blob/main/contract.py' }),
+          React.createElement('div', { className: 'form-hint' }, 'Link to the contract source code (GitHub, Arweave, IPFS, etc.)'),
+        ),
+        React.createElement('div', { className: 'form-group' },
+          React.createElement('label', { className: 'form-label' }, 'Use Case (optional)'),
+          React.createElement('textarea', { className: 'form-textarea', value: useCase, onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setUseCase(e.target.value), placeholder: 'Describe the intended use case and business logic...', rows: 3 }),
+        ),
 
-          <div className="form-group">
-            <label className="form-label">Code URL</label>
-            <input className="form-input" type="url" value={codeUrl}
-              onChange={(e) => setCodeUrl(e.target.value)}
-              placeholder="https://github.com/user/repo/blob/main/contract.py" />
-            <div className="form-hint">
-              Link to the contract source code (GitHub, Arweave, IPFS, etc.)
-            </div>
-          </div>
+        React.createElement('button', { type: 'submit', className: 'btn-primary', disabled: !canSubmit || submitting },
+          submitting
+            ? React.createElement(React.Fragment, null, React.createElement(Loader2, { size: 14, className: 'spinner' }), ' Submitting...')
+            : React.createElement(React.Fragment, null, React.createElement(Send, { size: 14 }), ' Submit for Evaluation')
+        ),
+      ),
 
-          <div className="form-group">
-            <label className="form-label">Use Case (optional)</label>
-            <textarea className="form-textarea" value={useCase}
-              onChange={(e) => setUseCase(e.target.value)}
-              placeholder="Describe the intended use case and business logic..."
-              rows={3} />
-          </div>
+      txHash && React.createElement('div', { className: 'tx-status tx-success', style: { marginTop: 16 } },
+        React.createElement(CheckCircle, { size: 14 }),
+        'Submitted! ',
+        React.createElement('a', { href: EXPLORER_TX_URL(txHash), target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--teal)' } }, 'View TX'),
+        React.createElement('button', { className: 'btn-ghost btn-sm', onClick: onSubmitted, style: { marginLeft: 'auto' } }, 'View Registry →'),
+      ),
 
-          <button type="submit" className="btn-primary" disabled={!canSubmit || submitting}>
-            {submitting ? (
-              <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Submitting...</>
-            ) : (
-              <><Send size={16} /> Submit for Evaluation</>
-            )}
-          </button>
-        </form>
-
-        {txHash && (
-          <div className="tx-status tx-success" style={{ marginTop: 20 }}>
-            <CheckCircle size={16} />
-            Submitted!{' '}
-            <a href={EXPLORER_TX_URL(txHash)} target="_blank" rel="noopener noreferrer"
-              style={{ color: 'var(--teal)', textDecoration: 'underline' }}>
-              View on Explorer
-            </a>
-            <button className="btn-secondary btn-sm" onClick={onSubmitted} style={{ marginLeft: 'auto' }}>
-              View Registry →
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <div className="tx-status tx-error" style={{ marginTop: 20 }}>
-            <AlertCircle size={16} /> {error}
-          </div>
-        )}
-      </div>
-    </div>
+      error && React.createElement('div', { className: 'tx-status tx-error', style: { marginTop: 16 } },
+        React.createElement(AlertCircle, { size: 14 }), error
+      ),
+    )
   );
 }
