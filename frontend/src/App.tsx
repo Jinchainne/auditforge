@@ -17,10 +17,13 @@ function AppInner() {
   const { toast } = useToast();
   const [page, setPage] = useState<Page>('registry');
   const [selectedId, setSelectedId] = useState<string>('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const navigateTo = useCallback((p: Page, id?: string) => {
     setPage(p);
     if (id) setSelectedId(id);
+    // Force fresh data load on registry/my-proposals
+    if (p === 'registry' || p === 'my-proposals') setRefreshKey(k => k + 1);
   }, []);
 
   const shortAddr = wallet.account
@@ -122,9 +125,11 @@ function AppInner() {
             onSubmitted: () => { navigateTo('registry'); toast('success', 'Proposal submitted successfully!'); }
           }),
           page === 'registry' && React.createElement(Registry, {
+            key: `registry-${refreshKey}`,
             onSelect: (id) => navigateTo('detail', id)
           }),
           page === 'my-proposals' && React.createElement(MyProposals, {
+            key: `my-${refreshKey}`,
             wallet,
             onSelect: (id) => navigateTo('detail', id)
           }),

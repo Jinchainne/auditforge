@@ -19,6 +19,7 @@ export function Submit({ wallet, onSubmitted }: Props) {
   const [useCase, setUseCase] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [txHash, setTxHash] = useState('');
+  const [submittedTitle, setSubmittedTitle] = useState('');
   const [error, setError] = useState('');
 
   const canSubmit = title.trim() && description.trim() && codeUrl.trim() && wallet.connected;
@@ -42,8 +43,10 @@ export function Submit({ wallet, onSubmitted }: Props) {
     try {
       const hash = await submitProposal(wallet.account, title.trim(), description.trim(), codeUrl.trim(), useCase.trim());
       setTxHash(hash);
-      toast('success', 'Proposal submitted! Awaiting evaluation...');
-      setTitle(''); setDescription(''); setCodeUrl(''); setUseCase('');
+      setSubmittedTitle(title.trim());
+      toast('success', `Proposal submitted! TX: ${hash.slice(0, 16)}...`);
+      // Auto-navigate to registry after 3 seconds
+      setTimeout(() => onSubmitted(), 3000);
     } catch (e: any) {
       setError(e?.message || 'Transaction failed');
       toast('error', e?.message || 'Transaction failed');
@@ -108,11 +111,30 @@ export function Submit({ wallet, onSubmitted }: Props) {
         ),
       ),
 
-      txHash && React.createElement('div', { className: 'tx-status tx-success', style: { marginTop: 16 } },
-        React.createElement(CheckCircle, { size: 14 }),
-        'Submitted! ',
-        React.createElement('a', { href: EXPLORER_TX_URL(txHash), target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--teal)' } }, 'View TX'),
-        React.createElement('button', { className: 'btn-ghost btn-sm', onClick: onSubmitted, style: { marginLeft: 'auto' } }, 'View Registry →'),
+      txHash && React.createElement('div', { className: 'card', style: { marginTop: 20, borderColor: 'rgba(52,211,153,0.3)', background: 'rgba(13,51,32,0.5)' } },
+        React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 } },
+          React.createElement(CheckCircle, { size: 20, style: { color: 'var(--green)' } }),
+          React.createElement('span', { style: { fontSize: 16, fontWeight: 700, color: 'var(--green)' } }, 'Proposal Submitted Successfully!'),
+        ),
+        React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 } },
+          React.createElement('div', { style: { display: 'flex', justifyContent: 'space-between' } },
+            React.createElement('span', { style: { color: 'var(--text-muted)' } }, 'Title'),
+            React.createElement('span', { style: { color: 'var(--text-primary)', fontWeight: 500, maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, submittedTitle),
+          ),
+          React.createElement('div', { style: { display: 'flex', justifyContent: 'space-between' } },
+            React.createElement('span', { style: { color: 'var(--text-muted)' } }, 'Transaction'),
+            React.createElement('a', { href: EXPLORER_TX_URL(txHash), target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--teal)', fontFamily: 'var(--font-mono)', fontSize: 12 } }, `${txHash.slice(0, 20)}...`),
+          ),
+          React.createElement('div', { style: { display: 'flex', justifyContent: 'space-between' } },
+            React.createElement('span', { style: { color: 'var(--text-muted)' } }, 'Status'),
+            React.createElement('span', { style: { color: 'var(--amber)' } }, 'Pending evaluation'),
+          ),
+        ),
+        React.createElement('div', { style: { display: 'flex', gap: 8, marginTop: 16 } },
+          React.createElement('button', { className: 'btn-primary btn-sm', onClick: onSubmitted }, 'View Registry →'),
+          React.createElement('a', { href: EXPLORER_TX_URL(txHash), target: '_blank', className: 'btn-ghost btn-sm', style: { textDecoration: 'none' } }, 'View on Explorer ↗'),
+        ),
+        React.createElement('p', { style: { fontSize: 11, color: 'var(--text-muted)', marginTop: 10 } }, 'Navigating to Registry in 3 seconds...'),
       ),
 
       error && React.createElement('div', { className: 'tx-status tx-error', style: { marginTop: 16 } },
