@@ -10,9 +10,8 @@ Submit proposals · Get scored verdicts · Dispute & re-evaluate · Browse the p
 [![GenLayer](https://img.shields.io/badge/GenLayer-Bradury_Testnet-7c3aed?style=for-the-badge)](https://genlayer.com/)
 [![Vercel](https://img.shields.io/badge/Vercel-Production-000000?style=for-the-badge&logo=vercel)](https://auditforge-chi.vercel.app)
 [![License](https://img.shields.io/badge/License-MIT-2ea043?style=for-the-badge)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-Passing-22c55e?style=for-the-badge)](#testing)
 
-[Live Demo](https://auditforge-chi.vercel.app) · [Contract Explorer](https://explorer-bradbury.genlayer.com/address/0xDc00dd6bb56889C283d7E39647d9b6090f8947f1)
+[Live Demo](https://auditforge-chi.vercel.app) · [Contract Explorer](https://explorer-bradbury.genlayer.com/address/0x63EFF9274929d4664eEAE4e3C2d622F34d4eaD3c)
 
 </div>
 
@@ -33,6 +32,21 @@ Submit proposal → AI evaluates code → Scored verdict
                         ↓
               Dispute window closes → Settle (finalized)
 ```
+
+## Features
+
+| Feature | Description |
+|---|---|
+| **Guided Wizard** | 3-step submit flow: Choose Template → Customize → Preview & Submit |
+| **Proposal Templates** | 6 pre-built templates across Finance, DeFi, Governance, Insurance, Social, Commerce |
+| **Health Score** | Real-time 0-100% quality score with improvement suggestions |
+| **Draft Persistence** | Auto-saves to localStorage, restores on reload |
+| **Dispute Lifecycle** | Raise dispute → Re-evaluate → Settle (3 rounds max, 3-day window) |
+| **Search & Filter** | Search by title/address, filter by verdict (All/Ready/Needs Work/Rejected) |
+| **My Proposals** | View your own submitted proposals with status tracking |
+| **Toast Notifications** | Real-time feedback on all actions |
+| **Radar Chart** | 5-dimension score visualization |
+| **Dispute Timeline** | Visual lifecycle: submitted → evaluated → disputed → settled |
 
 ## Evaluation Dimensions
 
@@ -58,8 +72,8 @@ Submit proposal → AI evaluates code → Scored verdict
 |---|---|
 | Network | Bradbury Testnet |
 | Chain ID | 4221 (`0x107D`) |
-| Contract | [`0xDc00dd6bb56889C283d7E39647d9b6090f8947f1`](https://explorer-bradbury.genlayer.com/address/0xDc00dd6bb56889C283d7E39647d9b6090f8947f1) |
-| Deploy TX | [`0xc050bb6d...`](https://explorer-bradbury.genlayer.com/tx/0xc050bb6d1fc1c27fc124e223121d8bac81698f055ca7afe5817af2d593540b34) |
+| Contract | [`0x63EFF9274929d4664eEAE4e3C2d622F34d4eaD3c`](https://explorer-bradbury.genlayer.com/address/0x63EFF9274929d4664eEAE4e3C2d622F34d4eaD3c) |
+| Deploy TX | [`0x8cb24390...`](https://explorer-bradbury.genlayer.com/tx/0x8cb24390648d03edd735ab40cdaa511afed98bc2d42f14f45c3950c4913aa0d7) |
 
 ### Functions
 
@@ -77,22 +91,6 @@ Submit proposal → AI evaluates code → Scored verdict
 - `list_proposals_for(submitter)` — Proposals by submitter address
 - `list_all_ids()` — All proposal IDs
 
-### Lifecycle
-
-```
-pending → evaluated → settled
-               ↕
-           disputed (up to 3 rounds)
-```
-
-| Transition | Who | Condition |
-|---|---|---|
-| pending → evaluated | Anyone | Run AI evaluation |
-| evaluated → disputed | Submitter only | Within 3-day window, provide reason |
-| disputed → evaluated | Anyone | Re-evaluate with dispute context |
-| evaluated → settled | Anyone | Finalize verdict |
-| disputed → settled | Anyone | After dispute window closes |
-
 ## Architecture
 
 ```
@@ -106,16 +104,19 @@ auditforge/
 │   │   │   ├── genlayer.ts         # Read/write client helpers
 │   │   │   ├── auditforge.ts       # Contract API client (all reads + writes)
 │   │   │   ├── types.ts            # TypeScript types + color maps
+│   │   │   ├── templates.ts        # 6 proposal templates (template registry)
+│   │   │   ├── persistence.ts      # Draft save/load, export/import
+│   │   │   ├── toast.tsx           # Toast notification system
+│   │   │   ├── sampleData.ts       # Quick fill sample data
 │   │   │   └── useWallet.ts        # Wallet connection hook
 │   │   ├── pages/
-│   │   │   ├── Submit.tsx          # Proposal submission form
-│   │   │   ├── Registry.tsx        # Public registry with stats dashboard
-│   │   │   └── ProposalDetail.tsx  # Full detail: radar chart, dispute UI, settle
-│   │   ├── App.tsx                 # Main app with nav + wallet
+│   │   │   ├── Submit.tsx          # 3-step guided wizard
+│   │   │   ├── Registry.tsx        # Search/filter + stats dashboard
+│   │   │   ├── ProposalDetail.tsx  # Radar chart + dispute timeline
+│   │   │   └── MyProposals.tsx     # User's proposals
+│   │   ├── App.tsx                 # Sidebar layout + navigation
 │   │   ├── main.tsx                # React entry
-│   │   └── index.css               # Dark navy theme with teal accents
-│   ├── vite.config.ts
-│   ├── tsconfig.json
+│   │   └── index.css               # Premium dark theme
 │   └── package.json
 └── README.md
 ```
@@ -133,22 +134,10 @@ npm install
 npm run dev
 ```
 
-## Key Design Decisions
-
-| Decision | Rationale |
-|---|---|
-| AI evaluation inside consensus | Both leader and validator fetch code independently, ensuring tamper-proof scoring |
-| 5-dimension scoring | Covers consensus pattern, non-determinism, state design, security, and innovation |
-| Dispute with re-evaluation | Builder can challenge unfair scores with evidence; AI re-evaluates with context |
-| 3-round dispute limit | Prevents infinite dispute loops while giving fair chance to challenge |
-| 3-day dispute window | Balance between builder response time and finality |
-| Safe fallback on malformed LLM | Returns neutral scores instead of crashing, so evaluation always completes |
-| Public registry | All evaluated proposals visible to the community, sorted by score |
-
 ## Tech Stack
 
 - **Contract:** Python + py-genlayer (GenLayer intelligent contract)
-- **Frontend:** React + TypeScript + Vite + Tailwind CSS
+- **Frontend:** React + TypeScript + Vite
 - **Wallet:** MetaMask / OKX via window.ethereum
 - **Network:** Bradbury Testnet (Chain ID 4221)
 - **Deployment:** Vercel (frontend) + GenLayer CLI (contract)
