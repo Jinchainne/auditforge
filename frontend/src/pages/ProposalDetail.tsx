@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft, Loader2, CheckCircle, XCircle, AlertTriangle,
-  FileCode, Clock, User, Code2, Lightbulb, BarChart3, ExternalLink, Play
+  FileCode, Clock, User, Code2, Lightbulb, BarChart3, ExternalLink, Play,
+  Scale, Gavel, ShieldAlert
 } from 'lucide-react';
-import { getProposal, evaluateProposal } from '../lib/auditforge';
+import { getProposal, evaluateProposal, raiseDispute, settleProposal, getDisputeDeadline } from '../lib/auditforge';
 import { EXPLORER_TX_URL } from '../lib/config';
-import type { Proposal, Scores, Verdict } from '../lib/types';
-import { SCORE_LABELS } from '../lib/types';
+import type { Proposal } from '../lib/types';
+import { SCORE_DIMENSIONS, VERDICT_LABELS, VERDICT_COLORS, STATUS_LABELS, STATUS_COLORS } from '../lib/types';
 import type { WalletState } from '../lib/useWallet';
 
 interface Props {
@@ -15,37 +16,66 @@ interface Props {
   onBack: () => void;
 }
 
-function VerdictBadge({ verdict }: { verdict?: Verdict }) {
+function VerdictBadge({ verdict }: { verdict: string }) {
   if (!verdict) return null;
-  const cls =
-    verdict === 'READY' ? 'verdict-ready' :
-    verdict === 'NEEDS_WORK' ? 'verdict-needs-work' :
-    'verdict-rejected';
+  const colors = VERDICT_COLORS[verdict];
+  const label = VERDICT_LABELS[verdict] || verdict;
   const icon =
-    verdict === 'READY' ? <CheckCircle size={14} /> :
-    verdict === 'NEEDS_WORK' ? <AlertTriangle size={14} /> :
+    verdict === 'ready' ? <CheckCircle size={14} /> :
+    verdict === 'needs_work' ? <AlertTriangle size={14} /> :
     <XCircle size={14} />;
-  const label =
-    verdict === 'READY' ? 'Ready' :
-    verdict === 'NEEDS_WORK' ? 'Needs Work' :
-    'Rejected';
   return (
-    <span className={`verdict-badge ${cls}`} style={{ fontSize: 14, padding: '6px 16px' }}>
+    <span
+      className="verdict-badge"
+      style={{
+        background: colors?.bg || '#1e293b',
+        color: colors?.text || '#94a3b8',
+        border: `1px solid ${colors?.border || '#475569'}`,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '6px 14px',
+        borderRadius: 6,
+        fontSize: 13,
+        fontWeight: 600,
+      }}
+    >
       {icon} {label}
     </span>
   );
 }
 
-/** SVG Radar chart for 5-dimension scores */
-function RadarChart({ scores }: { scores: Scores }) {
-  const keys: (keyof Scores)[] = ['correctness', 'security', 'gas_efficiency', 'code_quality', 'documentation'];
-  const labels = keys.map((k) => SCORE_LABELS[k]);
-  const values = keys.map((k) => scores[k] / 100);
+function StatusBadge({ status }: { status: string }) {
+  const colors = STATUS_COLORS[status];
+  const label = STATUS_LABELS[status] || status;
+  return (
+    <span
+      style={{
+        background: colors?.bg || '#1e293b',
+        color: colors?.text || '#94a3b8',
+        border: `1px solid ${colors?.border || '#475569'}`,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '4px 10px',
+        borderRadius: 6,
+        fontSize: 12,
+        fontWeight: 500,
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** SVG Radar chart for 5-dimension scores (each 0-20) */
+function RadarChart({ proposal }: { proposal: Proposal }) {
+  const dims = SCORE_DIMENSIONS;
+  const values = dims.map((d) => proposal[d.key as keyof Proposal] as number / 20);
 
   const cx = 150, cy = 140, r = 100;
-  const n = keys.length;
+  const n = dims.length;
 
-  // Generate polygon points for a given radius factor
   const polygonPoints = (factor: number) => {
     return Array.from({ length: n }, (_, i) => {
       const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
@@ -55,7 +85,6 @@ function RadarChart({ scores }: { scores: Scores }) {
     }).join(' ');
   };
 
-  // Data polygon
   const dataPoints = values.map((v, i) => {
     const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
     const x = cx + r * v * Math.cos(angle);
@@ -63,82 +92,42 @@ function RadarChart({ scores }: { scores: Scores }) {
     return `${x},${y}`;
   }).join(' ');
 
-  // Label positions
-  const labelPositions = keys.map((_, i) => {
+  const labelPositions = dims.map((_, i) => {
     const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-    const x = cx + (r + 24) * Math.cos(angle);
-    const y = cy + (r + 24) * Math.sin(angle);
-    return { x, y };
+    return {
+      x: cx + (r + 28) * Math.cos(angle),
+      y: cy + (r + 28) * Math.sin(angle),
+    };
   });
 
   return (
     <div className="radar-container">
       <svg className="radar-svg" viewBox="0 0 300 280">
-        {/* Grid rings */}
-        {[0.2, 0.4, 0.6, 0.8, 1.0].map((f) => (
-          <polygon
-            key={f}
-            points={polygonPoints(f)}
-            fill="none"
-            stroke="rgba(45, 212, 191, 0.1)"
-            strokeWidth="1"
-          />
+        {[0.25, 0.5, 0.75, 1.0].map((f) => (
+          <polygon key={f} points={polygonPoints(f)} fill="none" stroke="rgba(45, 212, 191, 0.1)" strokeWidth="1" />
         ))}
-
-        {/* Axis lines */}
         {Array.from({ length: n }, (_, i) => {
           const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
           return (
-            <line
-              key={i}
-              x1={cx}
-              y1={cy}
-              x2={cx + r * Math.cos(angle)}
-              y2={cy + r * Math.sin(angle)}
-              stroke="rgba(45, 212, 191, 0.08)"
-              strokeWidth="1"
-            />
+            <line key={i} x1={cx} y1={cy}
+              x2={cx + r * Math.cos(angle)} y2={cy + r * Math.sin(angle)}
+              stroke="rgba(45, 212, 191, 0.08)" strokeWidth="1" />
           );
         })}
-
-        {/* Data polygon */}
-        <polygon
-          points={dataPoints}
-          fill="rgba(45, 212, 191, 0.15)"
-          stroke="var(--teal)"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-
-        {/* Data points */}
+        <polygon points={dataPoints} fill="rgba(45, 212, 191, 0.15)" stroke="var(--teal)" strokeWidth="2" strokeLinejoin="round" />
         {values.map((v, i) => {
           const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
           return (
-            <circle
-              key={i}
-              cx={cx + r * v * Math.cos(angle)}
-              cy={cy + r * v * Math.sin(angle)}
-              r="4"
-              fill="var(--teal)"
-              stroke="var(--bg-card)"
-              strokeWidth="2"
-            />
+            <circle key={i}
+              cx={cx + r * v * Math.cos(angle)} cy={cy + r * v * Math.sin(angle)}
+              r="4" fill="var(--teal)" stroke="var(--bg-card)" strokeWidth="2" />
           );
         })}
-
-        {/* Labels */}
-        {labels.map((label, i) => (
-          <text
-            key={i}
-            x={labelPositions[i].x}
-            y={labelPositions[i].y}
-            textAnchor="middle"
-            dominantBaseline="middle"
-            fontSize="11"
-            fontWeight="500"
-            fill="var(--text-secondary)"
-          >
-            {label}
+        {dims.map((d, i) => (
+          <text key={i} x={labelPositions[i].x} y={labelPositions[i].y}
+            textAnchor="middle" dominantBaseline="middle"
+            fontSize="11" fontWeight="500" fill="var(--text-secondary)">
+            {d.icon} {d.label}
           </text>
         ))}
       </svg>
@@ -146,41 +135,55 @@ function RadarChart({ scores }: { scores: Scores }) {
   );
 }
 
-/** Score bar for individual dimension */
-function ScoreBarFull({ label, score }: { label: string; score: number }) {
-  const color = score >= 70 ? 'var(--green)' : score >= 40 ? 'var(--amber)' : 'var(--red)';
+function ScoreBarFull({ label, score, max = 20 }: { label: string; score: number; max?: number }) {
+  const pct = (score / max) * 100;
+  const color = pct >= 70 ? 'var(--green)' : pct >= 40 ? 'var(--amber)' : 'var(--red)';
   return (
     <div className="score-bar-container">
       <div className="score-bar-label">
         <span>{label}</span>
-        <span className="score-value" style={{ color }}>{score}/100</span>
+        <span className="score-value" style={{ color }}>{score}/{max}</span>
       </div>
       <div className="score-bar">
-        <div className="score-bar-fill" style={{ width: `${score}%`, background: color }} />
+        <div className="score-bar-fill" style={{ width: `${pct}%`, background: color }} />
       </div>
     </div>
   );
 }
 
+function formatDate(ts: number): string {
+  if (!ts) return '—';
+  return new Date(ts * 1000).toLocaleString();
+}
+
 export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [loading, setLoading] = useState(true);
-  const [evaluating, setEvaluating] = useState(false);
+  const [acting, setActing] = useState(false);
   const [txHash, setTxHash] = useState('');
   const [error, setError] = useState('');
+  const [disputeReason, setDisputeReason] = useState('');
+  const [showDisputeForm, setShowDisputeForm] = useState(false);
+  const [deadline, setDeadline] = useState(0);
+
+  const pid = Number(proposalId);
 
   const loadProposal = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const data = await getProposal(proposalId);
+      const [data, dl] = await Promise.all([
+        getProposal(pid),
+        getDisputeDeadline(pid),
+      ]);
       setProposal(data);
+      setDeadline(dl);
     } catch (e: any) {
       setError(e?.message || 'Failed to load proposal');
     } finally {
       setLoading(false);
     }
-  }, [proposalId]);
+  }, [pid]);
 
   useEffect(() => {
     loadProposal();
@@ -188,18 +191,51 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
 
   const handleEvaluate = async () => {
     if (!wallet.connected || !wallet.account) return;
-    setEvaluating(true);
+    setActing(true);
     setError('');
     setTxHash('');
     try {
-      const hash = await evaluateProposal(wallet.account, proposalId);
+      const hash = await evaluateProposal(wallet.account, pid);
       setTxHash(hash);
-      // Reload after a delay for chain to process
-      setTimeout(loadProposal, 6000);
+      setTimeout(loadProposal, 8000);
     } catch (e: any) {
       setError(e?.message || 'Evaluation failed');
     } finally {
-      setEvaluating(false);
+      setActing(false);
+    }
+  };
+
+  const handleDispute = async () => {
+    if (!wallet.connected || !wallet.account || !disputeReason.trim()) return;
+    setActing(true);
+    setError('');
+    setTxHash('');
+    try {
+      const hash = await raiseDispute(wallet.account, pid, disputeReason.trim());
+      setTxHash(hash);
+      setShowDisputeForm(false);
+      setDisputeReason('');
+      setTimeout(loadProposal, 8000);
+    } catch (e: any) {
+      setError(e?.message || 'Dispute failed');
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleSettle = async () => {
+    if (!wallet.connected || !wallet.account) return;
+    setActing(true);
+    setError('');
+    setTxHash('');
+    try {
+      const hash = await settleProposal(wallet.account, pid);
+      setTxHash(hash);
+      setTimeout(loadProposal, 8000);
+    } catch (e: any) {
+      setError(e?.message || 'Settle failed');
+    } finally {
+      setActing(false);
     }
   };
 
@@ -221,13 +257,18 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
         <div className="empty-state">
           <FileCode size={48} style={{ opacity: 0.2 }} />
           <p>Proposal not found</p>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            ID: {proposalId}
-          </p>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>ID: {proposalId}</p>
         </div>
       </div>
     );
   }
+
+  const isSubmitter = wallet.connected && wallet.account &&
+    proposal.submitter.toLowerCase() === wallet.account.toLowerCase();
+
+  const canEvaluate = proposal.status === 'pending' || proposal.status === 'disputed';
+  const canDispute = proposal.status === 'evaluated' && isSubmitter;
+  const canSettle = (proposal.status === 'evaluated' || proposal.status === 'disputed');
 
   return (
     <div className="fade-in">
@@ -248,48 +289,84 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
             </span>
             <span className="meta-item">
               <Clock size={14} className="icon" />
-              {proposal.submitted_at || 'Unknown'}
+              {formatDate(proposal.submitted_at)}
             </span>
             {proposal.code_url && (
-              <a
-                href={proposal.code_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="meta-item"
-                style={{ color: 'var(--teal)', textDecoration: 'none' }}
-              >
-                <Code2 size={14} />
-                View Source
-                <ExternalLink size={12} />
+              <a href={proposal.code_url} target="_blank" rel="noopener noreferrer"
+                className="meta-item" style={{ color: 'var(--teal)', textDecoration: 'none' }}>
+                <Code2 size={14} /> View Source <ExternalLink size={12} />
               </a>
             )}
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <StatusBadge status={proposal.status} />
           <VerdictBadge verdict={proposal.verdict} />
-          {!proposal.evaluated && wallet.connected && (
-            <button className="btn-primary btn-sm" onClick={handleEvaluate} disabled={evaluating}>
-              {evaluating ? (
-                <>
-                  <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
-                  Evaluating...
-                </>
-              ) : (
-                <>
-                  <Play size={14} />
-                  Run Evaluation
-                </>
-              )}
-            </button>
-          )}
         </div>
       </div>
+
+      {/* Action buttons */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+        {canEvaluate && wallet.connected && (
+          <button className="btn-primary btn-sm" onClick={handleEvaluate} disabled={acting}>
+            {acting ? <Loader2 size={14} className="spinner" /> : <Play size={14} />}
+            {proposal.status === 'disputed' ? 'Re-evaluate' : 'Run Evaluation'}
+          </button>
+        )}
+        {canDispute && (
+          <button className="btn-secondary btn-sm" onClick={() => setShowDisputeForm(!showDisputeForm)} disabled={acting}>
+            <Gavel size={14} /> Dispute
+          </button>
+        )}
+        {canSettle && wallet.connected && (
+          <button className="btn-secondary btn-sm" onClick={handleSettle} disabled={acting}>
+            <Scale size={14} /> Settle
+          </button>
+        )}
+      </div>
+
+      {/* Dispute form */}
+      {showDisputeForm && (
+        <div className="card" style={{ marginBottom: 20, borderColor: 'rgba(251, 191, 36, 0.3)' }}>
+          <h3 style={{ fontSize: 14, fontWeight: 600, color: 'var(--amber)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldAlert size={16} /> Raise Dispute
+          </h3>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+            Explain why you believe the evaluation was unfair. Dispute round: {proposal.dispute_round}/3
+            {deadline > 0 && <> · Window closes: {formatDate(deadline)}</>}
+          </p>
+          <textarea
+            className="form-textarea"
+            value={disputeReason}
+            onChange={(e) => setDisputeReason(e.target.value)}
+            placeholder="Describe why the score is unfair and what the AI missed..."
+            rows={3}
+            style={{ marginBottom: 12 }}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn-primary btn-sm" onClick={handleDispute} disabled={acting || !disputeReason.trim()}>
+              {acting ? <Loader2 size={14} className="spinner" /> : <Gavel size={14} />}
+              Submit Dispute
+            </button>
+            <button className="btn-secondary btn-sm" onClick={() => setShowDisputeForm(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* Dispute info */}
+      {proposal.dispute_reason && (
+        <div className="reasoning-box" style={{ borderColor: 'rgba(251, 191, 36, 0.2)', marginBottom: 20 }}>
+          <h3 style={{ color: 'var(--amber)' }}>
+            <Gavel size={16} /> Dispute (Round {proposal.dispute_round})
+          </h3>
+          <p>{proposal.dispute_reason}</p>
+        </div>
+      )}
 
       {/* Description */}
       <div className="card" style={{ marginBottom: 20 }}>
         <h3 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-accent)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <FileCode size={16} />
-          Description
+          <FileCode size={16} /> Description
         </h3>
         <p style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>
           {proposal.description}
@@ -307,35 +384,34 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
       </div>
 
       {/* Evaluation Results */}
-      {proposal.evaluated && proposal.scores && (
+      {proposal.verdict && (
         <>
           <div className="card" style={{ marginBottom: 20 }}>
             <div className="card-header">
-              <div className="icon-box">
-                <BarChart3 size={18} />
-              </div>
+              <div className="icon-box"><BarChart3 size={18} /></div>
               <h2>Evaluation Results</h2>
+              {proposal.eval_count > 1 && (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 8 }}>
+                  (Eval #{proposal.eval_count})
+                </span>
+              )}
             </div>
 
             <div className="scores-grid">
-              {/* Radar Chart */}
               <div>
-                <RadarChart scores={proposal.scores} />
-                {proposal.overall_score != null && (
-                  <div className="overall-score">
-                    <div className="big-number">{proposal.overall_score}</div>
-                    <div className="label">Overall Score</div>
-                  </div>
-                )}
+                <RadarChart proposal={proposal} />
+                <div className="overall-score">
+                  <div className="big-number">{proposal.total_score}</div>
+                  <div className="label">Total Score / 100</div>
+                </div>
               </div>
-
-              {/* Score Bars */}
               <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                {(Object.keys(SCORE_LABELS) as (keyof Scores)[]).map((key) => (
+                {SCORE_DIMENSIONS.map((d) => (
                   <ScoreBarFull
-                    key={key}
-                    label={SCORE_LABELS[key]}
-                    score={proposal.scores![key]}
+                    key={d.key}
+                    label={`${d.icon} ${d.label}`}
+                    score={proposal[d.key as keyof Proposal] as number}
+                    max={20}
                   />
                 ))}
               </div>
@@ -345,29 +421,23 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
           {/* Reasoning */}
           {proposal.reasoning && (
             <div className="reasoning-box">
-              <h3>
-                <Lightbulb size={16} />
-                AI Reasoning
-              </h3>
+              <h3><Lightbulb size={16} /> AI Reasoning</h3>
               <p>{proposal.reasoning}</p>
             </div>
           )}
 
           {/* Improvements */}
-          {proposal.improvements && (
+          {proposal.improvement_notes && (
             <div className="reasoning-box" style={{ borderColor: 'rgba(45, 212, 191, 0.15)' }}>
-              <h3 style={{ color: 'var(--cyan)' }}>
-                <Code2 size={16} />
-                Suggested Improvements
-              </h3>
-              <p>{proposal.improvements}</p>
+              <h3 style={{ color: 'var(--cyan)' }}><Code2 size={16} /> Suggested Improvements</h3>
+              <p>{proposal.improvement_notes}</p>
             </div>
           )}
         </>
       )}
 
       {/* Not evaluated yet */}
-      {!proposal.evaluated && (
+      {!proposal.verdict && proposal.status === 'pending' && (
         <div className="card" style={{ textAlign: 'center', padding: '40px 24px' }}>
           <BarChart3 size={40} style={{ color: 'var(--text-muted)', opacity: 0.3, marginBottom: 16 }} />
           <p style={{ color: 'var(--text-secondary)', fontSize: 15 }}>
@@ -389,13 +459,9 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
       {txHash && (
         <div className="tx-status tx-success" style={{ marginTop: 16 }}>
           <CheckCircle size={16} />
-          Evaluation submitted!{' '}
-          <a
-            href={EXPLORER_TX_URL(txHash)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: 'var(--teal)', textDecoration: 'underline' }}
-          >
+          Transaction submitted!{' '}
+          <a href={EXPLORER_TX_URL(txHash)} target="_blank" rel="noopener noreferrer"
+            style={{ color: 'var(--teal)', textDecoration: 'underline' }}>
             View on Explorer
           </a>
         </div>
@@ -403,8 +469,7 @@ export function ProposalDetail({ proposalId, wallet, onBack }: Props) {
 
       {error && (
         <div className="tx-status tx-error" style={{ marginTop: 16 }}>
-          <XCircle size={16} />
-          {error}
+          <XCircle size={16} /> {error}
         </div>
       )}
     </div>

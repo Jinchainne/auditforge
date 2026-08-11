@@ -5,7 +5,7 @@ import type { Proposal, RegistryEntry, Stats } from './types';
 const ADDRESS = CONTRACT_ADDRESS;
 
 // Helper: timeout wrapper
-function withTimeout<T>(promise: Promise<T>, ms = 10000): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = 15000): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) => setTimeout(() => reject(new Error('RPC timeout')), ms)),
@@ -36,6 +36,36 @@ async function retryCall<T>(fn: () => Promise<T>, maxRetries = 3, delayMs = 3000
   throw new Error('Max retries exceeded');
 }
 
+// Normalize on-chain proposal data to match contract's get_proposal() return
+function normalizeProposal(data: any, fallbackId: string): Proposal {
+  return {
+    id: Number(data.id ?? fallbackId),
+    submitter: String(data.submitter ?? ''),
+    title: String(data.title ?? ''),
+    description: String(data.description ?? ''),
+    code_url: String(data.code_url ?? ''),
+    use_case: String(data.use_case ?? ''),
+    consensus_score: Number(data.consensus_score ?? 0),
+    nondeterminism_score: Number(data.nondeterminism_score ?? 0),
+    state_design_score: Number(data.state_design_score ?? 0),
+    security_score: Number(data.security_score ?? 0),
+    innovation_score: Number(data.innovation_score ?? 0),
+    total_score: Number(data.total_score ?? 0),
+    verdict: String(data.verdict ?? ''),
+    reasoning: String(data.reasoning ?? ''),
+    improvement_notes: String(data.improvement_notes ?? ''),
+    submitted_at: Number(data.submitted_at ?? 0),
+    evaluated_at: Number(data.evaluated_at ?? 0),
+    eval_count: Number(data.eval_count ?? 0),
+    status: String(data.status ?? 'pending'),
+    dispute_reason: String(data.dispute_reason ?? ''),
+    dispute_round: Number(data.dispute_round ?? 0),
+    last_disputed_at: Number(data.last_disputed_at ?? 0),
+  };
+}
+
+// ---- WRITES ----
+
 /** Submit a new contract proposal */
 export async function submitProposal(
   account: `0x${string}`,
@@ -55,19 +85,49 @@ export async function submitProposal(
 }
 
 /** Trigger evaluation of a proposal */
-export async function evaluateProposal(account: `0x${string}`, proposalId: string): Promise<string> {
+export async function evaluateProposal(account: `0x${string}`, proposalId: number): Promise<string> {
   const client = createWriteClient(account);
   const hash = await client.writeContract({
     address: ADDRESS,
-    functionName: 'evaluate_proposal',
+    functionName: 'evaluate',
     args: [proposalId],
     value: 0n,
   });
   return String(hash);
 }
 
+/** Raise a dispute against an evaluation */
+export async function raiseDispute(
+  account: `0x${string}`,
+  proposalId: number,
+  reason: string
+): Promise<string> {
+  const client = createWriteClient(account);
+  const hash = await client.writeContract({
+    address: ADDRESS,
+    functionName: 'raise_dispute',
+    args: [proposalId, reason],
+    value: 0n,
+  });
+  return String(hash);
+}
+
+/** Settle a proposal (finalize after dispute window) */
+export async function settleProposal(account: `0x${string}`, proposalId: number): Promise<string> {
+  const client = createWriteClient(account);
+  const hash = await client.writeContract({
+    address: ADDRESS,
+    functionName: 'settle',
+    args: [proposalId],
+    value: 0n,
+  });
+  return String(hash);
+}
+
+// ---- READS ----
+
 /** Get a single proposal by ID */
-export async function getProposal(proposalId: string): Promise<Proposal | null> {
+export async function getProposal(proposalId: number): Promise<Proposal | null> {
   const client = createReadClient();
   try {
     const raw = await withTimeout(
@@ -79,10 +139,28 @@ export async function getProposal(proposalId: string): Promise<Proposal | null> 
     );
     if (!raw) return null;
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return normalizeProposal(data, proposalId);
+    return normalizeProposal(data, String(proposalId));
   } catch (e) {
     console.error('getProposal error:', e);
     return null;
+  }
+}
+
+/** Get dispute deadline for a proposal */
+export async function getDisputeDeadline(proposalId: number): Promise<number> {
+  const client = createReadClient();
+  try {
+    const raw = await withTimeout(
+      client.readContract({
+        address: ADDRESS,
+        functionName: 'get_dispute_deadline',
+        args: [proposalId],
+      })
+    );
+    return Number(raw ?? 0);
+  } catch (e) {
+    console.error('getDisputeDeadline error:', e);
+    return 0;
   }
 }
 
@@ -101,12 +179,14 @@ export async function getRegistry(): Promise<RegistryEntry[]> {
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!Array.isArray(data)) return [];
     return data.map((entry: any) => ({
-      id: String(entry.id ?? ''),
+      id: Number(entry.id ?? 0),
       title: String(entry.title ?? ''),
       submitter: String(entry.submitter ?? ''),
-      evaluated: Boolean(entry.evaluated),
-      verdict: entry.verdict || undefined,
-      overall_score: entry.overall_score != null ? Number(entry.overall_score) : undefined,
+      total_score: Number(entry.total_score ?? 0),
+      verdict: String(entry.verdict ?? ''),
+      status: String(entry.status ?? ''),
+      evaluated_at: Number(entry.evaluated_at ?? 0),
+      dispute_round: Number(entry.dispute_round ?? 0),
     }));
   } catch (e) {
     console.error('getRegistry error:', e);
@@ -125,7 +205,7 @@ export async function getStats(): Promise<Stats> {
         args: [],
       })
     );
-    if (!raw) return { total_proposals: 0, evaluated: 0, ready: 0, needs_work: 0, rejected: 0 };
+    if (!raw) return { total_proposals: 0, evaluated: 0, ready: 0, needs_work: 0, rejected: 0, disputed: 0, settled: 0 };
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return {
       total_proposals: Number(data.total_proposals ?? 0),
@@ -133,15 +213,17 @@ export async function getStats(): Promise<Stats> {
       ready: Number(data.ready ?? 0),
       needs_work: Number(data.needs_work ?? 0),
       rejected: Number(data.rejected ?? 0),
+      disputed: Number(data.disputed ?? 0),
+      settled: Number(data.settled ?? 0),
     };
   } catch (e) {
     console.error('getStats error:', e);
-    return { total_proposals: 0, evaluated: 0, ready: 0, needs_work: 0, rejected: 0 };
+    return { total_proposals: 0, evaluated: 0, ready: 0, needs_work: 0, rejected: 0, disputed: 0, settled: 0 };
   }
 }
 
 /** List all proposal IDs */
-export async function listAllIds(): Promise<string[]> {
+export async function listAllIds(): Promise<number[]> {
   const client = createReadClient();
   try {
     const raw = await withTimeout(
@@ -153,7 +235,7 @@ export async function listAllIds(): Promise<string[]> {
     );
     if (!raw) return [];
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (Array.isArray(data)) return data.map(String);
+    if (Array.isArray(data)) return data.map(Number);
     return [];
   } catch (e) {
     console.error('listAllIds error:', e);
@@ -161,30 +243,23 @@ export async function listAllIds(): Promise<string[]> {
   }
 }
 
-// Normalize on-chain proposal data
-function normalizeProposal(data: any, fallbackId: string): Proposal {
-  return {
-    id: String(data.id ?? fallbackId),
-    title: String(data.title ?? ''),
-    description: String(data.description ?? ''),
-    code_url: String(data.code_url ?? data.codeUrl ?? ''),
-    use_case: String(data.use_case ?? data.useCase ?? ''),
-    submitter: String(data.submitter ?? ''),
-    submitted_at: String(data.submitted_at ?? data.submittedAt ?? ''),
-    evaluated: Boolean(data.evaluated),
-    verdict: data.verdict || undefined,
-    overall_score: data.overall_score != null ? Number(data.overall_score) : undefined,
-    scores: data.scores
-      ? {
-          correctness: Number(data.scores.correctness ?? 0),
-          security: Number(data.scores.security ?? 0),
-          gas_efficiency: Number(data.scores.gas_efficiency ?? 0),
-          code_quality: Number(data.scores.code_quality ?? 0),
-          documentation: Number(data.scores.documentation ?? 0),
-        }
-      : undefined,
-    reasoning: data.reasoning || undefined,
-    improvements: data.improvements || undefined,
-    evaluated_at: data.evaluated_at || data.evaluatedAt || undefined,
-  };
+/** List proposals for a specific submitter */
+export async function listProposalsFor(submitter: string): Promise<number[]> {
+  const client = createReadClient();
+  try {
+    const raw = await withTimeout(
+      client.readContract({
+        address: ADDRESS,
+        functionName: 'list_proposals_for',
+        args: [submitter],
+      })
+    );
+    if (!raw) return [];
+    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(data)) return data.map(Number);
+    return [];
+  } catch (e) {
+    console.error('listProposalsFor error:', e);
+    return [];
+  }
 }

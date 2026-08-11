@@ -6,6 +6,9 @@ Builders submit contract proposals (code + description + use case).
 AI validators fetch the code live, evaluate across 5 dimensions,
 and produce a scored verdict. Results enter a public registry.
 
+Dispute flow: builder can raise dispute → re-evaluate with context →
+settle after dispute window closes.
+
 Evaluation dimensions:
   1. Consensus pattern quality (0-20)
   2. Non-determinism usage (0-20)
@@ -23,12 +26,33 @@ ERROR_LLM = "[LLM_ERROR]"
 
 MAX_CODE_CHARS = 30000
 MAX_DESCRIPTION_CHARS = 2000
+DISPUTE_WINDOW_SECONDS = 3 * 24 * 60 * 60  # 3 days
 
 
 class Verdict:
     READY = "ready"
     NEEDS_WORK = "needs_work"
     REJECTED = "rejected"
+
+
+class Status:
+    PENDING = "pending"
+    EVALUATED = "evaluated"
+    DISPUTED = "disputed"
+    SETTLED = "settled"
+
+
+# Valid lifecycle transitions
+VALID_TRANSITIONS = {
+    Status.PENDING: (Status.EVALUATED,),
+    Status.EVALUATED: (Status.DISPUTED, Status.SETTLED),
+    Status.DISPUTED: (Status.EVALUATED, Status.SETTLED),
+}
+
+
+def _valid_transition(current: str, target: str) -> bool:
+    allowed = VALID_TRANSITIONS.get(current, ())
+    return target in allowed
 
 
 @allow_storage
@@ -52,6 +76,10 @@ class Proposal:
     submitted_at: u256
     evaluated_at: u256
     eval_count: u256
+    status: str
+    dispute_reason: str
+    dispute_round: u256
+    last_disputed_at: u256
 
 
 class AuditForgeContract(gl.Contract):
@@ -59,9 +87,11 @@ class AuditForgeContract(gl.Contract):
     proposals: TreeMap[u256, Proposal]
     all_ids: DynArray[u256]
     submitter_ids: TreeMap[Address, DynArray[u256]]
+    dispute_window: u256
 
     def __init__(self):
         self.next_id = u256(1)
+        self.dispute_window = u256(DISPUTE_WINDOW_SECONDS)
 
     # ---- internal ----
 
@@ -78,47 +108,15 @@ class AuditForgeContract(gl.Contract):
         dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
         return u256(int(dt.timestamp()))
 
-    # ---- writes ----
+    def _transition(self, p: Proposal, new_status: str) -> None:
+        if not _valid_transition(p.status, new_status):
+            raise gl.vm.UserError(
+                f"{ERROR_EXPECTED} Invalid transition: {p.status} -> {new_status}"
+            )
+        p.status = new_status
 
-    @gl.public.write
-    def submit_proposal(self, title: str, description: str, code_url: str, use_case: str) -> int:
-        if not title.strip():
-            raise gl.vm.UserError(f"{ERROR_EXPECTED} Title required")
-        if not description.strip():
-            raise gl.vm.UserError(f"{ERROR_EXPECTED} Description required")
-        if not code_url.strip():
-            raise gl.vm.UserError(f"{ERROR_EXPECTED} Code URL required")
-        if len(description) > MAX_DESCRIPTION_CHARS:
-            raise gl.vm.UserError(f"{ERROR_EXPECTED} Description too long (max {MAX_DESCRIPTION_CHARS})")
-
-        now = self._now()
-        pid = self.next_id
-        self.next_id = u256(self.next_id + 1)
-
-        p = Proposal(
-            id=pid, submitter=gl.message.sender_address,
-            title=title.strip(), description=description.strip(),
-            code_url=code_url.strip(), use_case=use_case.strip(),
-            consensus_score=u256(0), nondeterminism_score=u256(0),
-            state_design_score=u256(0), security_score=u256(0),
-            innovation_score=u256(0), total_score=u256(0),
-            verdict="", reasoning="", improvement_notes="",
-            submitted_at=now, evaluated_at=u256(0), eval_count=u256(0),
-        )
-        self.proposals[pid] = p
-        self.all_ids.append(pid)
-
-        submitter = gl.message.sender_address
-        if submitter not in self.submitter_ids:
-            self.submitter_ids[submitter] = DynArray[u256]()
-        self.submitter_ids[submitter].append(pid)
-
-        return int(pid)
-
-    @gl.public.write
-    def evaluate(self, proposal_id: int) -> None:
-        p = self._get(u256(proposal_id))
-
+    def _run_evaluation(self, p: Proposal, extra_context: str = "") -> None:
+        """Core evaluation logic shared by evaluate() and re_evaluate()."""
         code_url = p.code_url
         title = p.title
         description = p.description
@@ -132,6 +130,15 @@ class AuditForgeContract(gl.Contract):
 
             code_text = str(code_content)[:MAX_CODE_CHARS]
 
+            dispute_context = ""
+            if extra_context:
+                dispute_context = f"""
+
+DISPUTE CONTEXT (builder's challenge to previous evaluation):
+{extra_context}
+Consider this context when re-evaluating. The builder believes the previous score was unfair.
+"""
+
             prompt = f"""You are a GenLayer intelligent contract auditor.
 Evaluate the following contract proposal across 5 dimensions (each 0-20 points).
 
@@ -141,7 +148,7 @@ USE CASE: {use_case}
 
 CODE:
 {code_text}
-
+{dispute_context}
 Score each dimension strictly:
 1. consensus_pattern (0-20): Uses gl.eq_principle.prompt_comparative or gl.vm.run_nondet_unsafe? Leader-validator comparison?
 2. nondeterminism (0-20): Uses gl.nondet.web.render/get, gl.nondet.exec_prompt? Evidence fetched inside consensus?
@@ -188,6 +195,95 @@ Respond with strict JSON only:
         else:
             p.verdict = Verdict.REJECTED
 
+    # ---- writes ----
+
+    @gl.public.write
+    def submit_proposal(self, title: str, description: str, code_url: str, use_case: str) -> int:
+        if not title.strip():
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Title required")
+        if not description.strip():
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Description required")
+        if not code_url.strip():
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Code URL required")
+        if len(description) > MAX_DESCRIPTION_CHARS:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Description too long (max {MAX_DESCRIPTION_CHARS})")
+
+        now = self._now()
+        pid = self.next_id
+        self.next_id = u256(self.next_id + 1)
+
+        p = Proposal(
+            id=pid, submitter=gl.message.sender_address,
+            title=title.strip(), description=description.strip(),
+            code_url=code_url.strip(), use_case=use_case.strip(),
+            consensus_score=u256(0), nondeterminism_score=u256(0),
+            state_design_score=u256(0), security_score=u256(0),
+            innovation_score=u256(0), total_score=u256(0),
+            verdict="", reasoning="", improvement_notes="",
+            submitted_at=now, evaluated_at=u256(0), eval_count=u256(0),
+            status=Status.PENDING, dispute_reason="", dispute_round=u256(0),
+            last_disputed_at=u256(0),
+        )
+        self.proposals[pid] = p
+        self.all_ids.append(pid)
+
+        submitter = gl.message.sender_address
+        if submitter not in self.submitter_ids:
+            self.submitter_ids[submitter] = DynArray[u256]()
+        self.submitter_ids[submitter].append(pid)
+
+        return int(pid)
+
+    @gl.public.write
+    def evaluate(self, proposal_id: int) -> None:
+        p = self._get(u256(proposal_id))
+        if p.status not in (Status.PENDING, Status.DISPUTED):
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Cannot evaluate in status '{p.status}'")
+
+        extra_context = p.dispute_reason if p.status == Status.DISPUTED else ""
+        self._run_evaluation(p, extra_context)
+        self._transition(p, Status.EVALUATED)
+        self._save(p)
+
+    @gl.public.write
+    def raise_dispute(self, proposal_id: int, reason: str) -> None:
+        """Builder disputes the evaluation verdict with a reason."""
+        p = self._get(u256(proposal_id))
+        sender = gl.message.sender_address
+        if sender != p.submitter:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Only submitter can dispute")
+        if p.status != Status.EVALUATED:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Can only dispute evaluated proposals")
+        if not reason.strip():
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Dispute reason required")
+
+        # Check dispute window
+        if p.evaluated_at > 0 and self._now() > p.evaluated_at + self.dispute_window:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Dispute window closed (3 days after evaluation)")
+
+        # Limit dispute rounds
+        if p.dispute_round >= u256(3):
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Maximum dispute rounds reached (3)")
+
+        p.dispute_reason = reason.strip()
+        p.dispute_round = u256(p.dispute_round + 1)
+        p.last_disputed_at = self._now()
+        self._transition(p, Status.DISPUTED)
+        self._save(p)
+
+    @gl.public.write
+    def settle(self, proposal_id: int) -> None:
+        """Finalize a proposal after evaluation. Can be called by anyone."""
+        p = self._get(u256(proposal_id))
+        if p.status not in (Status.EVALUATED, Status.DISPUTED):
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Cannot settle in status '{p.status}'")
+
+        # If disputed, must wait for dispute window to close
+        if p.status == Status.DISPUTED:
+            if p.last_disputed_at > 0 and self._now() <= p.last_disputed_at + self.dispute_window:
+                raise gl.vm.UserError(f"{ERROR_EXPECTED} Dispute window still open")
+
+        self._transition(p, Status.SETTLED)
         self._save(p)
 
     # ---- views ----
@@ -214,7 +310,21 @@ Respond with strict JSON only:
             "submitted_at": int(p.submitted_at),
             "evaluated_at": int(p.evaluated_at),
             "eval_count": int(p.eval_count),
+            "status": p.status,
+            "dispute_reason": p.dispute_reason,
+            "dispute_round": int(p.dispute_round),
+            "last_disputed_at": int(p.last_disputed_at),
         }
+
+    @gl.public.view
+    def get_dispute_deadline(self, proposal_id: int) -> int:
+        """Return timestamp when dispute window closes, or 0 if not applicable."""
+        p = self._get(u256(proposal_id))
+        if p.status == Status.EVALUATED and p.evaluated_at > 0:
+            return int(p.evaluated_at + self.dispute_window)
+        if p.status == Status.DISPUTED and p.last_disputed_at > 0:
+            return int(p.last_disputed_at + self.dispute_window)
+        return 0
 
     @gl.public.view
     def get_registry(self) -> list[dict]:
@@ -229,7 +339,9 @@ Respond with strict JSON only:
                     "submitter": p.submitter,
                     "total_score": int(p.total_score),
                     "verdict": p.verdict,
+                    "status": p.status,
                     "evaluated_at": int(p.evaluated_at),
+                    "dispute_round": int(p.dispute_round),
                 })
         items.sort(key=lambda x: x["total_score"], reverse=True)
         return items
@@ -241,6 +353,8 @@ Respond with strict JSON only:
         ready = 0
         needs_work = 0
         rejected = 0
+        disputed = 0
+        settled = 0
         for pid in self.all_ids:
             p = self.proposals[pid]
             if p.verdict:
@@ -251,12 +365,18 @@ Respond with strict JSON only:
                     needs_work += 1
                 elif p.verdict == Verdict.REJECTED:
                     rejected += 1
+                if p.status == Status.DISPUTED:
+                    disputed += 1
+                elif p.status == Status.SETTLED:
+                    settled += 1
         return {
             "total_proposals": total,
             "evaluated": evaluated,
             "ready": ready,
             "needs_work": needs_work,
             "rejected": rejected,
+            "disputed": disputed,
+            "settled": settled,
         }
 
     @gl.public.view

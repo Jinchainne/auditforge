@@ -37,7 +37,6 @@ export function Submit({ wallet, onSubmitted }: Props) {
         useCase.trim()
       );
       setTxHash(hash);
-      // Clear form
       setTitle('');
       setDescription('');
       setCodeUrl('');
@@ -53,59 +52,44 @@ export function Submit({ wallet, onSubmitted }: Props) {
     <div className="fade-in">
       <div className="card">
         <div className="card-header">
-          <div className="icon-box">
-            <FileCode size={18} />
-          </div>
+          <div className="icon-box"><FileCode size={18} /></div>
           <h2>Submit Contract for Evaluation</h2>
         </div>
 
         <p style={{ color: 'var(--text-secondary)', marginBottom: 24, fontSize: 14, lineHeight: 1.6 }}>
           Submit your GenLayer intelligent contract for AI-powered evaluation.
-          The contract will be analyzed across 5 dimensions: correctness, security,
-          gas efficiency, code quality, and documentation.
+          The contract will be analyzed across 5 dimensions: consensus pattern quality,
+          non-determinism usage, state design, security posture, and innovation.
         </p>
 
         {!wallet.connected && (
           <div className="chain-warning" style={{ marginBottom: 20 }}>
-            <AlertCircle size={16} />
-            Connect your wallet to submit proposals.
+            <AlertCircle size={16} /> Connect your wallet to submit proposals.
           </div>
         )}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label className="form-label">Contract Title</label>
-            <input
-              className="form-input"
-              type="text"
-              value={title}
+            <input className="form-input" type="text" value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Decentralized Escrow Contract"
-              maxLength={120}
-            />
+              placeholder="e.g., Decentralized Escrow Contract" maxLength={120} />
             <div className="form-hint">A descriptive name for your intelligent contract</div>
           </div>
 
           <div className="form-group">
             <label className="form-label">Description</label>
-            <textarea
-              className="form-textarea"
-              value={description}
+            <textarea className="form-textarea" value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe what your contract does, its main features, and design decisions..."
-              rows={4}
-            />
+              rows={4} />
           </div>
 
           <div className="form-group">
             <label className="form-label">Code URL</label>
-            <input
-              className="form-input"
-              type="url"
-              value={codeUrl}
+            <input className="form-input" type="url" value={codeUrl}
               onChange={(e) => setCodeUrl(e.target.value)}
-              placeholder="https://github.com/user/repo/blob/main/contract.py"
-            />
+              placeholder="https://github.com/user/repo/blob/main/contract.py" />
             <div className="form-hint">
               Link to the contract source code (GitHub, Arweave, IPFS, etc.)
             </div>
@@ -113,52 +97,30 @@ export function Submit({ wallet, onSubmitted }: Props) {
 
           <div className="form-group">
             <label className="form-label">Use Case (optional)</label>
-            <textarea
-              className="form-textarea"
-              value={useCase}
+            <textarea className="form-textarea" value={useCase}
               onChange={(e) => setUseCase(e.target.value)}
               placeholder="Describe the intended use case and business logic..."
-              rows={3}
-            />
+              rows={3} />
           </div>
 
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={!canSubmit || submitting}
-          >
+          <button type="submit" className="btn-primary" disabled={!canSubmit || submitting}>
             {submitting ? (
-              <>
-                <Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} />
-                Submitting...
-              </>
+              <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Submitting...</>
             ) : (
-              <>
-                <Send size={16} />
-                Submit for Evaluation
-              </>
+              <><Send size={16} /> Submit for Evaluation</>
             )}
           </button>
         </form>
 
-        {/* TX Status */}
         {txHash && (
           <div className="tx-status tx-success" style={{ marginTop: 20 }}>
             <CheckCircle size={16} />
             Submitted!{' '}
-            <a
-              href={EXPLORER_TX_URL(txHash)}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'var(--teal)', textDecoration: 'underline' }}
-            >
+            <a href={EXPLORER_TX_URL(txHash)} target="_blank" rel="noopener noreferrer"
+              style={{ color: 'var(--teal)', textDecoration: 'underline' }}>
               View on Explorer
             </a>
-            <button
-              className="btn-secondary btn-sm"
-              onClick={onSubmitted}
-              style={{ marginLeft: 'auto' }}
-            >
+            <button className="btn-secondary btn-sm" onClick={onSubmitted} style={{ marginLeft: 'auto' }}>
               View Registry →
             </button>
           </div>
@@ -166,8 +128,7 @@ export function Submit({ wallet, onSubmitted }: Props) {
 
         {error && (
           <div className="tx-status tx-error" style={{ marginTop: 20 }}>
-            <AlertCircle size={16} />
-            {error}
+            <AlertCircle size={16} /> {error}
           </div>
         )}
       </div>
